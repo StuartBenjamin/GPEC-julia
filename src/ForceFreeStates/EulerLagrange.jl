@@ -285,19 +285,17 @@ rational surface crossing still fires at the correct ψ in the serial assembly p
 """
 function balance_integration_chunks(chunks::Vector{IntegrationChunk}, ctrl::ForceFreeStatesControl, intr::ForceFreeStatesInternal)
     min_chunks = 2 * intr.msing + 3
-    # Ensure enough sub-chunks for BVP propagator conditioning: at least 5 non-crossing
-    # sub-chunks per segment (axis→surf₁, surfᵢ→surfᵢ₊₁, surfₙ→edge), plus crossing
-    # chunks. STRIDE uses 33 intervals for comparable problems. Without enough sub-chunks,
-    # assemble_fm_matrix(condition=true) can't keep accumulated products well-conditioned
-    # because single long-span propagators may already have cond ~ 10²⁴.
-    min_bvp_intervals = 8 * (intr.msing + 1) + intr.msing
+    # Enough sub-chunks per segment that no long-span propagator is too ill-conditioned for the BVP, and that a chunk's
+    # principal solution seldom crosses zero: its per-step count misses a crossing that shares an ODE step with a
+    # passage through ∞, while crossings_beyond_principal counts the solution's other crossings exactly
+    min_intervals = 24 * (intr.msing + 1) + intr.msing
     if ctrl.nchunks > 0
         if ctrl.nchunks < min_chunks
             @warn "nchunks = $(ctrl.nchunks) is below the $min_chunks chunks required by $(intr.msing) singular surfaces; clamping up."
         end
         target_n = max(ctrl.nchunks, min_chunks)
     else
-        target_n = max(min_chunks, min_bvp_intervals)
+        target_n = max(min_chunks, min_intervals)
     end
 
     result = collect(chunks)
