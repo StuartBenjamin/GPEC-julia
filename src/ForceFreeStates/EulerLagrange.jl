@@ -246,6 +246,12 @@ const ODE_COST_AXIS = (a=39695.0, b=212830.0)
 const ODE_COST_RAT = (a=17147.0, b=470710.0)
 const ODE_COST_EDGE = (a=1646.0, b=4683.0)
 
+# Across a chunk the highest harmonic outgrows the lowest by its ψ ratio to the |m|/2. Beyond GROWTH_BREAK round-off
+# swamps the low harmonics in the chunk's propagator; GROWTH_TARGET is what a split restores (STRIDE's growthBreak,
+# growthTarget).
+const GROWTH_BREAK = 1e7
+const GROWTH_TARGET = 1e4
+
 """
     ode_itime_cost(psi1, psi2, intr) -> Float64
 
@@ -282,6 +288,8 @@ ode_itime_cost(psi_start, psi_mid) ≈ ode_itime_cost(psi_start, psi_end) / 2
 Sub-chunks inherit `needs_crossing=false` and `ising=0`. Only the LAST sub-chunk of
 each original chunk retains `needs_crossing=true` and the original `ising`, so the
 rational surface crossing still fires at the correct ψ in the serial assembly phase.
+Once a chunk but the first (from U₁ = 0 at the axis) exceeds `GROWTH_BREAK`, every chunk beyond `GROWTH_TARGET` is
+split into the fewest of equal ψ ratio within it.
 """
 function balance_integration_chunks(chunks::Vector{IntegrationChunk}, ctrl::ForceFreeStatesControl, intr::ForceFreeStatesInternal)
     min_chunks = 2 * intr.msing + 3
@@ -339,6 +347,16 @@ function balance_integration_chunks(chunks::Vector{IntegrationChunk}, ctrl::Forc
             needs_crossing=chunk.needs_crossing, ising=chunk.ising,
             direction=chunk.direction)
         splice!(result, best_idx, [left, right])
+    end
+
+    growth(c) = max(-intr.mlow, intr.mhigh) / 2 * log(c.psi_end / c.psi_start)
+    if maximum(growth, result[2:end]; init=0.0) > log(GROWTH_BREAK)
+        result = mapreduce(vcat, result) do c
+            k = max(1, ceil(Int, growth(c) / log(GROWTH_TARGET)))
+            edges = [c.psi_start .* (c.psi_end / c.psi_start) .^ ((0:(k-1)) ./ k); c.psi_end]
+            [IntegrationChunk(; psi_start=edges[i], psi_end=edges[i+1], needs_crossing=i == k && c.needs_crossing,
+                ising=i == k ? c.ising : 0, direction=i == k ? c.direction : 1) for i in 1:k]
+        end
     end
 
     return result
